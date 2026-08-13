@@ -1,0 +1,48 @@
+spring:
+  application:
+    name: ping-service
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+        max.block.ms: 100
+        request.timeout.ms: 1000
+        delivery.timeout.ms: 1500
+
+server:
+  port: ${SERVER_PORT:8082}
+
+ping:
+  instance-id: ${PING_INSTANCE_ID:ping-1}
+  pong-base-url: ${PONG_BASE_URL:http://localhost:8081}
+  rate-limit:
+    state-file: ${PING_RATE_LIMIT_STATE_FILE:./runtime/rate-limit.state}
+    permits-per-second: ${PING_RATE_LIMIT_PERMITS_PER_SECOND:2}
+  period: ${PING_PERIOD:1s}
+  scheduler-offset: ${PING_SCHEDULER_OFFSET:100ms}
+  request-timeout: ${PING_REQUEST_TIMEOUT:800ms}
+  audit:
+    enabled: ${PING_AUDIT_ENABLED:false}
+    topic: ${PING_AUDIT_TOPIC:ping.attempt.audit.v1}
+    queue-capacity: ${PING_AUDIT_QUEUE_CAPACITY:64}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  file:
+    name: ${PING_LOG_FILE:./runtime/logs/${PING_INSTANCE_ID:ping-1}.log}
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} level=%level service=ping instance=${PING_INSTANCE_ID:ping-1} logger=%logger{36} message=%msg%n"
+    file: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} level=%level service=ping instance=${PING_INSTANCE_ID:ping-1} logger=%logger{36} message=%msg%n"

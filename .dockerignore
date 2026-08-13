@@ -1,0 +1,11 @@
+.git
+.github
+.idea
+.planning
+local-notes
+.DS_Store
+*.iml
+**/target
+runtime
+logs
+*.log

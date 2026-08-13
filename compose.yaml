@@ -1,0 +1,172 @@
+x-ping-service: &ping-service
+  image: ping-pong-ping:local
+  build:
+    context: .
+    target: ping-runtime
+  environment: &ping-environment
+    SERVER_PORT: "8080"
+    PONG_BASE_URL: http://pong:8080
+    PING_RATE_LIMIT_STATE_FILE: /state/rate-limit.state
+    PING_RATE_LIMIT_PERMITS_PER_SECOND: "2"
+    PING_PERIOD: 1s
+    PING_SCHEDULER_OFFSET: 100ms
+    PING_REQUEST_TIMEOUT: 800ms
+    PING_AUDIT_ENABLED: "true"
+    PING_AUDIT_TOPIC: ping.attempt.audit.v1
+    KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+  depends_on:
+    pong:
+      condition: service_healthy
+    volume-init:
+      condition: service_completed_successfully
+  volumes:
+    - rate-limit-state:/state
+  healthcheck:
+    test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/actuator/health"]
+    interval: 2s
+    timeout: 2s
+    retries: 20
+    start_period: 10s
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  postgres:
+    image: postgres:17.6-alpine
+    environment:
+      POSTGRES_DB: ping_pong
+      POSTGRES_USER: ping_pong
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be provided through the runtime environment}
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 5s
+
+  kafka:
+    image: apache/kafka:4.2.1
+    hostname: kafka
+    environment:
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: CONTROLLER://:29093,INTERNAL://:29092,EXTERNAL://:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    ports:
+      - "127.0.0.1:19092:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 --list >/dev/null 2>&1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+
+  volume-init:
+    image: alpine:3.20
+    user: "0:0"
+    command: ["sh", "-c", "mkdir -p /state && chown -R 10001:10001 /state"]
+    volumes:
+      - rate-limit-state:/state
+    restart: "no"
+
+  pong:
+    image: ping-pong-pong:local
+    build:
+      context: .
+      target: pong-runtime
+    environment:
+      SERVER_PORT: "8080"
+    ports:
+      - "8081:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/actuator/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  audit:
+    image: ping-pong-audit:local
+    build:
+      context: .
+      target: audit-runtime
+    environment:
+      SERVER_PORT: "8080"
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      PING_AUDIT_TOPIC: ping.attempt.audit.v1
+      POSTGRES_JDBC_URL: jdbc:postgresql://postgres:5432/ping_pong
+      POSTGRES_USER: ping_pong
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be provided through the runtime environment}
+    ports:
+      - "8085:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/actuator/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  ping-1:
+    <<: *ping-service
+    environment:
+      <<: *ping-environment
+      PING_INSTANCE_ID: ping-1
+      PING_LOG_FILE: /tmp/ping-1.log
+    ports:
+      - "8082:8080"
+
+  ping-2:
+    <<: *ping-service
+    environment:
+      <<: *ping-environment
+      PING_INSTANCE_ID: ping-2
+      PING_LOG_FILE: /tmp/ping-2.log
+    ports:
+      - "8083:8080"
+
+  ping-3:
+    <<: *ping-service
+    environment:
+      <<: *ping-environment
+      PING_INSTANCE_ID: ping-3
+      PING_LOG_FILE: /tmp/ping-3.log
+    ports:
+      - "8084:8080"
+
+volumes:
+  rate-limit-state:
+  postgres-data:
+  kafka-data:
