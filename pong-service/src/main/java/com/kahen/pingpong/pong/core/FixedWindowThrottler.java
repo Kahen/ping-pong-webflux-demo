@@ -21,10 +21,10 @@ public final class FixedWindowThrottler {
         this.limit = limit;
     }
 
-    public boolean tryAcquire() {
+    public ThrottleDecision tryAcquire() {
         long now = clock.instant().getEpochSecond();
         WindowState previous = state.getAndUpdate(current -> nextState(now, current));
-        return !isDenied(now, previous);
+        return new ThrottleDecision(!isDenied(now, previous), now);
     }
 
     private WindowState nextState(long now, WindowState current) {

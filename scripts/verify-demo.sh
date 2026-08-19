@@ -41,6 +41,10 @@ for service in "${PING_SERVICES[@]}"; do
         exit 1
     fi
 done
+if ! grep -Fq "event=pong_request" "${LOG_DIRECTORY}/pong.log"; then
+    echo "No Pong request records were exported" >&2
+    exit 1
+fi
 
 read -r observed_minimum observed_maximum < <(awk '
     /event=ping_attempt/ {
@@ -84,10 +88,15 @@ if [[ "${verify_audit_persistence}" == "true" ]]; then
     fi
 fi
 
-awk -v configured_start="${VERIFY_START_WINDOW:-}" -v configured_end="${VERIFY_END_WINDOW:-}" '
+awk -v configured_start="${VERIFY_START_WINDOW:-}" -v configured_end="${VERIFY_END_WINDOW:-}" \
+    -v ping_one="${PING_SERVICES[0]}" -v ping_two="${PING_SERVICES[1]}" \
+    -v ping_three="${PING_SERVICES[2]}" '
     /event=ping_attempt/ {
         window = ""
         outcome = ""
+        instance = ""
+        permit = ""
+        outbound = ""
         for (field_number = 1; field_number <= NF; field_number++) {
             if ($field_number ~ /^window=/) {
                 split($field_number, window_field, "=")
@@ -97,16 +106,50 @@ awk -v configured_start="${VERIFY_START_WINDOW:-}" -v configured_end="${VERIFY_E
                 split($field_number, outcome_field, "=")
                 outcome = outcome_field[2]
             }
+            if ($field_number ~ /^instance=/) {
+                split($field_number, instance_field, "=")
+                instance = instance_field[2]
+            }
+            if ($field_number ~ /^permit=/) {
+                split($field_number, permit_field, "=")
+                permit = permit_field[2]
+            }
+            if ($field_number ~ /^outbound=/) {
+                split($field_number, outbound_field, "=")
+                outbound = outbound_field[2]
+            }
         }
-        if (window == "" || outcome == "") {
+        if (window == "" || outcome == "" || instance == "" || permit == "" || outbound == "") {
             next
         }
         attempts[window]++
         outcomes[window SUBSEP outcome]++
+        instance_outcomes[window SUBSEP instance] = outcome
+        instance_permits[window SUBSEP instance] = permit
+        permits[window SUBSEP permit]++
+        if (outbound == "true") outbound_attempts[window]++
         if (!(window in windows)) {
             windows[window] = 1
             if (minimum == "" || window < minimum) minimum = window
             if (maximum == "" || window > maximum) maximum = window
+        }
+    }
+    /event=pong_request/ {
+        pong_window = ""
+        pong_outcome = ""
+        for (field_number = 1; field_number <= NF; field_number++) {
+            if ($field_number ~ /^window=/) {
+                split($field_number, pong_window_field, "=")
+                pong_window = pong_window_field[2] + 0
+            }
+            if ($field_number ~ /^outcome=/) {
+                split($field_number, pong_outcome_field, "=")
+                pong_outcome = pong_outcome_field[2]
+            }
+        }
+        if (pong_window != "" && pong_outcome != "") {
+            pong_requests[pong_window]++
+            pong_outcomes[pong_window SUBSEP pong_outcome]++
         }
     }
     END {
@@ -116,20 +159,43 @@ awk -v configured_start="${VERIFY_START_WINDOW:-}" -v configured_end="${VERIFY_E
         last_window = configured_end == "" ? maximum - 1 : configured_end + 0
         for (window = first_window; window <= last_window; window++) {
             stable_windows++
-            outbound = attempts[window] - outcomes[window SUBSEP "LOCAL_RATE_LIMITED"]
+            outbound = outbound_attempts[window] + 0
             responded = outcomes[window SUBSEP "PONG_RESPONDED"]
             throttled = outcomes[window SUBSEP "PONG_THROTTLED"]
             local_limited = outcomes[window SUBSEP "LOCAL_RATE_LIMITED"]
+            pong_responded = pong_outcomes[window SUBSEP "RESPONDED"] + 0
+            pong_throttled = pong_outcomes[window SUBSEP "THROTTLED"] + 0
+            printf "window=%s | %s=%s[%s] %s=%s[%s] %s=%s[%s] | Ping outbound=%s | Pong received=%s (200=%s, 429=%s)\n", \
+                    window, ping_one, instance_outcomes[window SUBSEP ping_one], instance_permits[window SUBSEP ping_one], \
+                    ping_two, instance_outcomes[window SUBSEP ping_two], instance_permits[window SUBSEP ping_two], \
+                    ping_three, instance_outcomes[window SUBSEP ping_three], instance_permits[window SUBSEP ping_three], \
+                    outbound, pong_requests[window] + 0, pong_responded, pong_throttled
             if (attempts[window] != 3) {
                 printf "window %s did not contain one attempt per Ping: %s attempts\n", window, attempts[window] > "/dev/stderr"
+                failed = 1
+            }
+            if (instance_outcomes[window SUBSEP ping_one] == "" ||
+                    instance_outcomes[window SUBSEP ping_two] == "" ||
+                    instance_outcomes[window SUBSEP ping_three] == "") {
+                printf "window %s did not contain all configured Ping instance IDs\n", window > "/dev/stderr"
                 failed = 1
             }
             if (outbound != 2) {
                 printf "window %s did not use exactly two global Ping permits: %s outbound attempts\n", window, outbound > "/dev/stderr"
                 failed = 1
             }
+            if (permits[window SUBSEP "1/2"] != 1 || permits[window SUBSEP "2/2"] != 2) {
+                printf "window %s had unexpected permit allocation: permit_1_of_2=%s permit_2_of_2=%s\n", \
+                        window, permits[window SUBSEP "1/2"] + 0, permits[window SUBSEP "2/2"] + 0 > "/dev/stderr"
+                failed = 1
+            }
             if (responded != 1 || throttled != 1 || local_limited != 1) {
                 printf "window %s had unexpected outcomes: responded=%s throttled=%s local_limited=%s\n", window, responded, throttled, local_limited > "/dev/stderr"
+                failed = 1
+            }
+            if (pong_requests[window] != 2 || pong_responded != 1 || pong_throttled != 1) {
+                printf "window %s had unexpected Pong requests: received=%s responded=%s throttled=%s\n", \
+                        window, pong_requests[window] + 0, pong_responded, pong_throttled > "/dev/stderr"
                 failed = 1
             }
             for (key in outcomes) {
@@ -159,11 +225,12 @@ awk -v configured_start="${VERIFY_START_WINDOW:-}" -v configured_end="${VERIFY_E
             failed = 1
         }
         if (!failed) {
-            printf "verified %s complete windows: 3 attempts, 2 outbound, 1 Pong success, 1 Pong throttle, and 1 local limit per window\n", stable_windows
+            printf "verified %s complete windows: Ping and Pong logs agree in every window\n", stable_windows
         }
         exit failed
     }
-' "${LOG_DIRECTORY}/ping-1.log" "${LOG_DIRECTORY}/ping-2.log" "${LOG_DIRECTORY}/ping-3.log"
+' "${LOG_DIRECTORY}/ping-1.log" "${LOG_DIRECTORY}/ping-2.log" \
+    "${LOG_DIRECTORY}/ping-3.log" "${LOG_DIRECTORY}/pong.log"
 
 if [[ "${verify_audit_persistence}" == "true" ]]; then
     echo "verified Kafka audit persistence: ${audit_count} unique events in PostgreSQL"

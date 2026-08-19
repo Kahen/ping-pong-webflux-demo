@@ -82,14 +82,14 @@ public final class FileLockRateLimiter implements RateLimiter {
             throw new LimiterException(RateLimitConstants.CLOCK_ROLLBACK);
         }
         if (current.usedPermits() >= limit) {
-            return PermitDecision.denied(now, current.usedPermits());
+            return PermitDecision.denied(now, current.usedPermits(), limit);
         }
         return persistAllowed(channel, now, current.usedPermits() + 1);
     }
 
     private PermitDecision persistAllowed(FileChannel channel, long now, int usedPermits) throws IOException {
         writeState(channel, new WindowState(now, usedPermits));
-        return PermitDecision.allowed(now, usedPermits);
+        return PermitDecision.allowed(now, usedPermits, limit);
     }
 
     private WindowState readState(FileChannel channel) throws IOException {

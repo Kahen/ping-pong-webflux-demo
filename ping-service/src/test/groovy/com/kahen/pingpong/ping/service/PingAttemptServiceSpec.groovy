@@ -20,7 +20,7 @@ class PingAttemptServiceSpec extends Specification {
     def "maps every Pong result and reports it"() {
         given:
         RateLimiter limiter = Stub() {
-            tryAcquire() >> new PermitDecision(true, 123, 1, "permit-granted")
+            tryAcquire() >> new PermitDecision(true, 123, 1, 2, "permit-granted")
         }
         PongClient client = Stub() {
             sayHello() >> Mono.just(pongResult)
@@ -37,15 +37,15 @@ class PingAttemptServiceSpec extends Specification {
 
         where:
         pongResult                                      || expected
-        PongCallResult.responded("World")               || new AttemptResult(AttemptOutcome.PONG_RESPONDED, 123, 200, "World", null)
-        PongCallResult.throttled("limited")             || new AttemptResult(AttemptOutcome.PONG_THROTTLED, 123, 429, "limited", null)
-        PongCallResult.failed(503, "down", "upstream")  || new AttemptResult(AttemptOutcome.FAILED, 123, 503, "down", "upstream")
+        PongCallResult.responded("World")               || new AttemptResult(AttemptOutcome.PONG_RESPONDED, 123, 1, 2, 200, "World", null)
+        PongCallResult.throttled("limited")             || new AttemptResult(AttemptOutcome.PONG_THROTTLED, 123, 1, 2, 429, "limited", null)
+        PongCallResult.failed(503, "down", "upstream")  || new AttemptResult(AttemptOutcome.FAILED, 123, 1, 2, 503, "down", "upstream")
     }
 
     def "does not call Pong when the shared limit is exhausted"() {
         given:
         RateLimiter limiter = Stub() {
-            tryAcquire() >> new PermitDecision(false, 123, 2, "limit-exhausted")
+            tryAcquire() >> new PermitDecision(false, 123, 2, 2, "limit-exhausted")
         }
         PongClient client = Mock()
         def reported = []
@@ -57,6 +57,8 @@ class PingAttemptServiceSpec extends Specification {
 
         then:
         result.outcome() == AttemptOutcome.LOCAL_RATE_LIMITED
+        result.usedPermits() == 2
+        result.permitLimit() == 2
         result.error() == "limit-exhausted"
         0 * client.sayHello()
         reported == [result]
@@ -91,7 +93,7 @@ class PingAttemptServiceSpec extends Specification {
     def "classifies unexpected Pong client publisher errors as failed after a permit is granted"() {
         given:
         RateLimiter limiter = Stub() {
-            tryAcquire() >> new PermitDecision(true, 123, 1, "permit-granted")
+            tryAcquire() >> new PermitDecision(true, 123, 1, 2, "permit-granted")
         }
         PongClient client = Stub() {
             sayHello() >> Mono.error(new IOException("connection-reset"))
@@ -104,7 +106,7 @@ class PingAttemptServiceSpec extends Specification {
         def result = service.attempt().block()
 
         then:
-        result == new AttemptResult(AttemptOutcome.FAILED, 123, null, null,
+        result == new AttemptResult(AttemptOutcome.FAILED, 123, 1, 2, null, null,
                 "IOException:connection-reset")
         reported == [result]
     }
@@ -115,7 +117,7 @@ class PingAttemptServiceSpec extends Specification {
         RateLimiter limiter = Stub() {
             tryAcquire() >> {
                 limiterThread = Thread.currentThread().name
-                new PermitDecision(false, 123, 2, "limit-exhausted")
+                new PermitDecision(false, 123, 2, 2, "limit-exhausted")
             }
         }
         AttemptSink sink = Stub()
@@ -131,7 +133,7 @@ class PingAttemptServiceSpec extends Specification {
     def "moves reporting off an asynchronous HTTP response thread"() {
         given:
         RateLimiter limiter = Stub() {
-            tryAcquire() >> new PermitDecision(true, 123, 1, "permit-granted")
+            tryAcquire() >> new PermitDecision(true, 123, 1, 2, "permit-granted")
         }
         def httpScheduler = Schedulers.newSingle("simulated-http-event-loop")
         PongClient client = Stub() {

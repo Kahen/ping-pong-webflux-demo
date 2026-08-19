@@ -44,5 +44,5 @@ logging:
   file:
     name: ${PING_LOG_FILE:./runtime/logs/${PING_INSTANCE_ID:ping-1}.log}
   pattern:
-    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} level=%level service=ping instance=${PING_INSTANCE_ID:ping-1} logger=%logger{36} message=%msg%n"
-    file: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} level=%level service=ping instance=${PING_INSTANCE_ID:ping-1} logger=%logger{36} message=%msg%n"
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} level=%level %msg%n"
+    file: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} level=%level %msg%n"

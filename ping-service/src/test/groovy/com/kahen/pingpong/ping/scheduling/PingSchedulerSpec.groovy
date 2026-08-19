@@ -20,7 +20,8 @@ class PingSchedulerSpec extends Specification {
         PingAttemptService service = Stub() {
             attempt() >> {
                 calls.incrementAndGet()
-                Mono.just(new AttemptResult(AttemptOutcome.LOCAL_RATE_LIMITED, 1, null, null, "limit"))
+                Mono.just(new AttemptResult(AttemptOutcome.LOCAL_RATE_LIMITED,
+                        1, 2, 2, null, null, "limit"))
             }
         }
         def clock = new MutableClock(0)
@@ -76,7 +77,8 @@ class PingSchedulerSpec extends Specification {
             attempt() >> {
                 calls.incrementAndGet()
                 Mono.delay(Duration.ofMillis(40))
-                        .map { new AttemptResult(AttemptOutcome.FAILED, 1, null, null, "slow") }
+                        .map { new AttemptResult(AttemptOutcome.FAILED,
+                                1, 1, 2, null, null, "slow") }
             }
         }
         def clock = new MutableClock(0)

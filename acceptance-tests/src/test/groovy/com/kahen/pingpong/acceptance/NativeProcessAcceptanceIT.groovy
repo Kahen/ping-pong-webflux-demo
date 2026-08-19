@@ -21,7 +21,9 @@ class NativeProcessAcceptanceIT extends Specification {
     private static final Duration STARTUP_TIMEOUT = Duration.ofSeconds(25)
     private static final Duration OBSERVATION_TIME = Duration.ofSeconds(7)
     private static final Pattern ATTEMPT_PATTERN = Pattern.compile(
-            /event=ping_attempt .*window=(\d+) outcome=([A-Z_]+) /)
+            /window=(\d+) event=ping_attempt .*outcome=([A-Z_]+) permit=(\d+)\/(\d+) /)
+    private static final Pattern PONG_REQUEST_PATTERN = Pattern.compile(
+            /window=(\d+) event=pong_request outcome=([A-Z_]+) /)
 
     @TempDir
     Path tempDir
@@ -41,9 +43,10 @@ class NativeProcessAcceptanceIT extends Specification {
         assert Files.isRegularFile(pingJar)
 
         int pongPort = freePort()
-        Process pong = startJava(pongJar, tempDir.resolve("pong-console.log"),
+        Path pongConsoleLog = tempDir.resolve("pong-console.log")
+        Process pong = startJava(pongJar, pongConsoleLog,
                 "--server.port=${pongPort}")
-        awaitHealth(pong, pongPort, tempDir.resolve("pong-console.log"))
+        awaitHealth(pong, pongPort, pongConsoleLog)
 
         Path sharedState = tempDir.resolve("shared/rate-limit.state")
         assert sharedState.absolute
@@ -69,8 +72,10 @@ class NativeProcessAcceptanceIT extends Specification {
         Thread.sleep(OBSERVATION_TIME.toMillis())
         long observationEnd = Instant.now().epochSecond - 1
         def attempts = pingProcesses.collectMany { parseAttempts(it.instanceLog as Path) }
+        def pongRequests = parsePongRequests(pongConsoleLog)
         def stableWindows = (observationStart..observationEnd).toList()
         def stableAttempts = attempts.findAll { it.window in stableWindows }
+        def stablePongRequests = pongRequests.findAll { it.window in stableWindows }
 
         then:
         processes*.pid().toSet().size() == PING_PROCESS_COUNT + 1
@@ -93,6 +98,23 @@ class NativeProcessAcceptanceIT extends Specification {
         }
         stableWindows.every { window ->
             stableAttempts.count { it.window == window && it.outcome == "LOCAL_RATE_LIMITED" } == 1
+        }
+        stableWindows.every { window ->
+            stableAttempts.findAll { it.window == window }*.permitLimit.toSet() == ([2] as Set)
+        }
+        stableWindows.every { window ->
+            stableAttempts.findAll { it.window == window }*.usedPermits.sort() == [1, 2, 2]
+        }
+        stableWindows.every { window ->
+            stableAttempts.findAll { it.window == window && it.outcome != "LOCAL_RATE_LIMITED" }
+                    *.usedPermits.toSet() == ([1, 2] as Set)
+        }
+        stableWindows.every { window -> stablePongRequests.count { it.window == window } == 2 }
+        stableWindows.every { window ->
+            stablePongRequests.count { it.window == window && it.outcome == "RESPONDED" } == 1
+        }
+        stableWindows.every { window ->
+            stablePongRequests.count { it.window == window && it.outcome == "THROTTLED" } == 1
         }
         stableAttempts*.outcome.toSet().containsAll([
                 "PONG_RESPONDED", "LOCAL_RATE_LIMITED", "PONG_THROTTLED"
@@ -145,6 +167,16 @@ class NativeProcessAcceptanceIT extends Specification {
     private static List<Map<String, Object>> parseAttempts(Path log) {
         Files.readAllLines(log).collectMany { line ->
             def matcher = ATTEMPT_PATTERN.matcher(line)
+            matcher.find()
+                    ? [[window: matcher.group(1) as long, outcome: matcher.group(2),
+                        usedPermits: matcher.group(3) as int, permitLimit: matcher.group(4) as int]]
+                    : []
+        }
+    }
+
+    private static List<Map<String, Object>> parsePongRequests(Path log) {
+        Files.readAllLines(log).collectMany { line ->
+            def matcher = PONG_REQUEST_PATTERN.matcher(line)
             matcher.find()
                     ? [[window: matcher.group(1) as long, outcome: matcher.group(2)]]
                     : []

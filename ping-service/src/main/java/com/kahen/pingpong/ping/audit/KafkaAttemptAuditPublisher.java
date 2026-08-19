@@ -64,7 +64,7 @@ public final class KafkaAttemptAuditPublisher implements AttemptAuditPublisher {
                     .whenComplete((result, error) -> {
                         if (error == null) {
                             increment(AuditPublishStatus.PUBLISHED);
-                            LOGGER.info(AuditConstants.AUDIT_PUBLISH_LOG_TEMPLATE, event.eventId(),
+                            LOGGER.debug(AuditConstants.AUDIT_PUBLISH_LOG_TEMPLATE, event.eventId(),
                                     AuditPublishStatus.PUBLISHED, properties.topic(), AuditConstants.NO_ERROR);
                         } else {
                             increment(AuditPublishStatus.FAILED);

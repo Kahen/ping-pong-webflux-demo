@@ -9,9 +9,10 @@ public final class PingObservabilityConstants {
     public static final String OUTCOME_TAG = "outcome";
     public static final String EMPTY_VALUE = "none";
     public static final String LOG_FIELD_REPLACEMENT = "_";
+    public static final String PERMIT_SEPARATOR = "/";
     public static final String ATTEMPT_LOG_TEMPLATE =
-            "event=ping_attempt event_id={} instance={} window={} outcome={} "
-                    + "http_status={} target={} response={} error={}";
+            "window={} event=ping_attempt instance={} outcome={} permit={} outbound={} "
+                    + "http_status={} response={} error={} event_id={}";
     public static final String SCHEDULER_TERMINATED_MESSAGE = "Ping scheduler terminated unexpectedly";
     public static final String SCHEDULER_TICK_DROPPED_MESSAGE =
             "Ping schedule tick dropped because the previous attempt is still running: tick={}";

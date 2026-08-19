@@ -61,14 +61,15 @@ public class AttemptReporter implements AttemptSink {
         counters.get(result.outcome()).increment();
         String eventId = eventIdSupplier.get();
         LOGGER.info(PingObservabilityConstants.ATTEMPT_LOG_TEMPLATE,
-                eventId,
-                clean(properties.instanceId()),
                 result.windowSecond(),
+                clean(properties.instanceId()),
                 result.outcome(),
+                permitSummary(result),
+                isOutbound(result.outcome()),
                 result.httpStatus() == null ? PingObservabilityConstants.EMPTY_VALUE : result.httpStatus(),
-                clean(properties.pongBaseUrl().toString()),
-                clean(result.response()),
-                clean(result.error()));
+                responseSummary(result),
+                clean(result.error()),
+                eventId);
         AttemptAuditEvent event = new AttemptAuditEvent(
                 AuditContractConstants.SCHEMA_VERSION,
                 eventId,
@@ -76,8 +77,7 @@ public class AttemptReporter implements AttemptSink {
                 clock.instant(),
                 result.windowSecond(),
                 result.outcome().name(),
-                result.outcome() != AttemptOutcome.LOCAL_RATE_LIMITED
-                        && result.outcome() != AttemptOutcome.LOCAL_LIMITER_ERROR,
+                isOutbound(result.outcome()),
                 result.httpStatus(),
                 clean(result.error()));
         AuditPublishStatus status;
@@ -86,7 +86,25 @@ public class AttemptReporter implements AttemptSink {
         } catch (RuntimeException exception) {
             status = AuditPublishStatus.DROPPED;
         }
-        LOGGER.info(AuditConstants.AUDIT_ENQUEUE_LOG_TEMPLATE, eventId, status);
+        LOGGER.debug(AuditConstants.AUDIT_ENQUEUE_LOG_TEMPLATE, eventId, status);
+    }
+
+    private static boolean isOutbound(AttemptOutcome outcome) {
+        return outcome != AttemptOutcome.LOCAL_RATE_LIMITED
+                && outcome != AttemptOutcome.LOCAL_LIMITER_ERROR;
+    }
+
+    private static String responseSummary(AttemptResult result) {
+        return result.outcome() == AttemptOutcome.PONG_THROTTLED
+                ? PingObservabilityConstants.EMPTY_VALUE
+                : clean(result.response());
+    }
+
+    private static String permitSummary(AttemptResult result) {
+        if (result.usedPermits() == null || result.permitLimit() == null) {
+            return PingObservabilityConstants.EMPTY_VALUE;
+        }
+        return result.usedPermits() + PingObservabilityConstants.PERMIT_SEPARATOR + result.permitLimit();
     }
 
     private static String clean(String value) {

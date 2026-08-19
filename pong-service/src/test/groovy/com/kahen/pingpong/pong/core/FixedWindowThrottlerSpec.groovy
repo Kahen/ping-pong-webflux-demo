@@ -14,15 +14,15 @@ class FixedWindowThrottlerSpec extends Specification {
         def throttler = new FixedWindowThrottler(clock, 2)
 
         expect:
-        throttler.tryAcquire()
-        throttler.tryAcquire()
-        !throttler.tryAcquire()
+        throttler.tryAcquire().allowed()
+        throttler.tryAcquire().allowed()
+        !throttler.tryAcquire().allowed()
 
         when:
         clock.setEpochSecond(101)
 
         then:
-        throttler.tryAcquire()
+        throttler.tryAcquire() == new ThrottleDecision(true, 101)
     }
 
     def "fails closed when the clock moves backwards"() {
@@ -35,7 +35,7 @@ class FixedWindowThrottlerSpec extends Specification {
         clock.setEpochSecond(99)
 
         then:
-        !throttler.tryAcquire()
+        !throttler.tryAcquire().allowed()
     }
 
     def "grants exactly one permit under concurrent contention"() {
@@ -50,7 +50,7 @@ class FixedWindowThrottlerSpec extends Specification {
             pool.submit {
                 ready.countDown()
                 start.await()
-                throttler.tryAcquire()
+                throttler.tryAcquire().allowed()
             }
         }
         assert ready.await(5, TimeUnit.SECONDS)

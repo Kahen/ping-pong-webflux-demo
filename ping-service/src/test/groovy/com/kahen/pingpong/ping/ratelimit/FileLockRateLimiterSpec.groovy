@@ -25,16 +25,16 @@ class FileLockRateLimiterSpec extends Specification {
         def second = new FileLockRateLimiter(state, 2, clock)
 
         expect:
-        first.tryAcquire() == new PermitDecision(true, 100, 1, "permit-granted")
-        second.tryAcquire() == new PermitDecision(true, 100, 2, "permit-granted")
-        first.tryAcquire() == new PermitDecision(false, 100, 2, "limit-exhausted")
+        first.tryAcquire() == new PermitDecision(true, 100, 1, 2, "permit-granted")
+        second.tryAcquire() == new PermitDecision(true, 100, 2, 2, "permit-granted")
+        first.tryAcquire() == new PermitDecision(false, 100, 2, 2, "limit-exhausted")
         Files.readString(state) == "v1,100,2\n"
 
         when:
         clock.setEpochSecond(101)
 
         then:
-        second.tryAcquire() == new PermitDecision(true, 101, 1, "permit-granted")
+        second.tryAcquire() == new PermitDecision(true, 101, 1, 2, "permit-granted")
     }
 
     def "fails closed when the clock moves behind persisted state"() {
@@ -184,8 +184,8 @@ class FileLockRateLimiterSpec extends Specification {
 
     def "permit decision factories describe their decisions"() {
         expect:
-        PermitDecision.allowed(10, 1) == new PermitDecision(true, 10, 1, "permit-granted")
-        PermitDecision.denied(10, 2) == new PermitDecision(false, 10, 2, "limit-exhausted")
+        PermitDecision.allowed(10, 1, 2) == new PermitDecision(true, 10, 1, 2, "permit-granted")
+        PermitDecision.denied(10, 2, 2) == new PermitDecision(false, 10, 2, 2, "limit-exhausted")
     }
 
     def "limiter exceptions retain messages and causes"() {

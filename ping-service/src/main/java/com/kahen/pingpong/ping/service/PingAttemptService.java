@@ -42,12 +42,16 @@ public class PingAttemptService {
                         .onErrorResume(exception -> Mono.just(new AttemptResult(
                                 AttemptOutcome.FAILED,
                                 decision.windowSecond(),
+                                decision.usedPermits(),
+                                decision.permitLimit(),
                                 null,
                                 null,
                                 errorDescription(exception)))))
                 .onErrorResume(exception -> Mono.just(new AttemptResult(
                         AttemptOutcome.LOCAL_LIMITER_ERROR,
                         clock.instant().getEpochSecond(),
+                        null,
+                        null,
                         null,
                         null,
                         errorDescription(exception))))
@@ -58,14 +62,16 @@ public class PingAttemptService {
     private Mono<AttemptResult> callPongWhenAllowed(PermitDecision decision) {
         if (!decision.allowed()) {
             return Mono.just(new AttemptResult(AttemptOutcome.LOCAL_RATE_LIMITED,
-                    decision.windowSecond(), null, null, decision.reason()));
+                    decision.windowSecond(), decision.usedPermits(), decision.permitLimit(),
+                    null, null, decision.reason()));
         }
-        return pongClient.sayHello().map(result -> fromPong(decision.windowSecond(), result));
+        return pongClient.sayHello().map(result -> fromPong(decision, result));
     }
 
-    private static AttemptResult fromPong(long windowSecond, PongCallResult result) {
-        return new AttemptResult(result.outcome(), windowSecond, result.httpStatus(),
-                result.response(), result.error());
+    private static AttemptResult fromPong(PermitDecision decision, PongCallResult result) {
+        return new AttemptResult(result.outcome(), decision.windowSecond(),
+                decision.usedPermits(), decision.permitLimit(),
+                result.httpStatus(), result.response(), result.error());
     }
 
     private static String safeMessage(Throwable throwable) {

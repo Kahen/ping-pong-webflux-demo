@@ -118,10 +118,12 @@ java -jar ping-service/target/ping-service.jar --server.port=8082 \
 Repeat the Ping command with IDs `ping-2`/`ping-3`, ports `8083`/`8084`, and corresponding log filenames. All Ping
 processes must point to the same absolute state file. Stop the processes with `Ctrl-C`.
 
-Example attempt record:
+The business logs are deliberately compact and start with the shared epoch-second window, so Ping and Pong records can
+be compared directly:
 
 ```text
-event=ping_attempt event_id=6f4... instance=ping-2 window=1786550000 outcome=PONG_THROTTLED http_status=429 target=http://localhost:8081 response=... error=none
+window=1786550000 event=ping_attempt instance=ping-2 outcome=PONG_THROTTLED permit=2/2 outbound=true http_status=429 response=none error=none event_id=6f4...
+window=1786550000 event=pong_request outcome=THROTTLED http_status=429 request=Hello response=none
 ```
 
 Possible outcomes are `PONG_RESPONDED`, `LOCAL_RATE_LIMITED`, `PONG_THROTTLED`, `FAILED`, and
@@ -143,7 +145,13 @@ depends on Pong and the volume initializer—not Kafka or PostgreSQL—so the in
 
 The script waits for health and verifies seven complete windows by default (at least three are required). Every window
 must contain exactly three attempts, two outbound calls, one Pong success, one Pong 429, and one local denial. It also
-requires persisted audit rows and proves that the event-ID primary key prevents duplicates.
+cross-checks the two Pong request records against the Ping results, requires persisted audit rows, and proves that the
+event-ID primary key prevents duplicates. The verifier prints one compact reconciliation line per complete window, for
+example:
+
+```text
+window=1786550000 | ping-1=PONG_RESPONDED[1/2] ping-2=PONG_THROTTLED[2/2] ping-3=LOCAL_RATE_LIMITED[2/2] | Ping outbound=2 | Pong received=2 (200=1, 429=1)
+```
 
 Useful commands:
 

@@ -10,6 +10,10 @@ public final class PongConstants {
     public static final String METRIC_REQUESTS = "pong.requests";
     public static final String METRIC_DESCRIPTION = "Pong request outcomes";
     public static final String METRIC_OUTCOME_TAG = "outcome";
+    public static final String REQUEST_LOG_TEMPLATE =
+            "window={} event=pong_request outcome={} http_status={} request={} response={}";
+    public static final String INVALID_REQUEST = "invalid";
+    public static final String EMPTY_VALUE = "none";
     public static final String RETRY_AFTER_SECONDS = "1";
     public static final URI INVALID_MESSAGE_PROBLEM_TYPE = URI.create("urn:problem:invalid-message");
     public static final URI THROTTLED_PROBLEM_TYPE = URI.create("urn:problem:pong-throttled");

@@ -7,7 +7,10 @@ import com.kahen.pingpong.contract.model.PongResponse
 import com.kahen.pingpong.pong.core.FixedWindowThrottler
 import com.kahen.pingpong.pong.core.MutableClock
 import com.kahen.pingpong.pong.metrics.PongMetrics
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.core.read.ListAppender
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
+import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.http.ProblemDetail
@@ -24,7 +27,19 @@ class PongControllerSpec extends Specification {
     def clock = new MutableClock(1_000)
     def registry = new SimpleMeterRegistry()
     def metrics = new PongMetrics(registry)
-    def controller = new PongController(new FixedWindowThrottler(clock, 1), metrics)
+    def controller = new PongController(new FixedWindowThrottler(clock, 1), metrics, clock)
+    def logger = LoggerFactory.getLogger(PongController) as Logger
+    def appender = new ListAppender()
+
+    def setup() {
+        appender.start()
+        logger.addAppender(appender)
+    }
+
+    def cleanup() {
+        logger.detachAppender(appender)
+        appender.stop()
+    }
 
     def "returns World once and a standard 429 problem for additional requests"() {
         when:
@@ -40,6 +55,10 @@ class PongControllerSpec extends Specification {
         second.body.type.toString() == "urn:problem:pong-throttled"
         registry.get("pong.requests").tag("outcome", "responded").counter().count() == 1
         registry.get("pong.requests").tag("outcome", "throttled").counter().count() == 1
+        appender.list*.formattedMessage.contains(
+                "window=1000 event=pong_request outcome=RESPONDED http_status=200 request=Hello response=World")
+        appender.list*.formattedMessage.contains(
+                "window=1000 event=pong_request outcome=THROTTLED http_status=429 request=Hello response=none")
     }
 
     def "rejects invalid and empty messages without consuming the window"() {
@@ -63,6 +82,8 @@ class PongControllerSpec extends Specification {
         then:
         response.statusCode == HttpStatus.BAD_REQUEST
         registry.get("pong.requests").tag("outcome", "bad_request").counter().count() == 1
+        appender.list*.formattedMessage.contains(
+                "window=1000 event=pong_request outcome=BAD_REQUEST http_status=400 request=invalid response=none")
     }
 
     def "maps request decoding failures to the standard bad-request response"() {
@@ -93,9 +114,10 @@ class PongControllerSpec extends Specification {
     def "allows exactly one success through the concurrent WebFlux HTTP contract"() {
         given:
         def concurrentRegistry = new SimpleMeterRegistry()
+        def concurrentClock = new MutableClock(2_000)
         def concurrentController = new PongController(
-                new FixedWindowThrottler(new MutableClock(2_000), 1),
-                new PongMetrics(concurrentRegistry))
+                new FixedWindowThrottler(concurrentClock, 1),
+                new PongMetrics(concurrentRegistry), concurrentClock)
         def client = WebTestClient.bindToController(concurrentController).build()
         def pool = Executors.newFixedThreadPool(16)
         def ready = new CountDownLatch(16)

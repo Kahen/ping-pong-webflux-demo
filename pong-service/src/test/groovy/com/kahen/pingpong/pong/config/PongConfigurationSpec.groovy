@@ -14,7 +14,7 @@ class PongConfigurationSpec extends Specification {
 
         then:
         clock.zone.id == "Z"
-        throttler.tryAcquire()
-        !throttler.tryAcquire()
+        throttler.tryAcquire().allowed()
+        !throttler.tryAcquire().allowed()
     }
 }
